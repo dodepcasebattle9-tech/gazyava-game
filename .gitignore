@@ -1,3 +1,5 @@
 tests/.work/
-*.zip
+# *.zip (releases are published as GitHub assets)
 .DS_Store
+
+!/NO-SIGNAL-03.17.zip
