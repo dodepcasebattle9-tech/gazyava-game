@@ -268,6 +268,26 @@
   </div>
 </div>
 
+<script>
+/* Standalone .exe support: while the page lives it beats to the embedded
+   launcher so the launcher knows not to retire, and it says goodbye on unload.
+   Harmless (and inert) when the folder is served by any other web server. */
+(function () {
+  var h = location.hostname;
+  if (h !== "127.0.0.1" && h !== "localhost") return;
+  var beat = function () {
+    try { fetch("/__beat", { cache: "no-store" }).catch(function () {}); } catch (e) {}
+  };
+  beat();
+  var t = setInterval(beat, 10000);
+  window.addEventListener("pagehide", function () {
+    clearInterval(t);
+    try { navigator.sendBeacon("/__beat/bye", ""); } catch (e) {}
+  });
+})();
+</script>
 <script type="module" src="js/game.js"></script>
 </body>
+</function>
+</tool_call>
 </html>

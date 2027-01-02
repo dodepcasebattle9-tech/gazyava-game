@@ -60,3 +60,14 @@ echo "──── campaign flow ────"
 node .work/play.mjs
 echo "──── analog horror layer ────"
 node .work/horror.mjs
+
+# Optional third stage: the standalone .exe launcher. Needs a zig build
+# (python3 exe/build-exe.sh), so it is skipped rather than failed when absent.
+LINUX_BIN="$ROOT/exe/dist/NO-SIGNAL-03.17-linux"
+if [ -x "$LINUX_BIN" ]; then
+  echo "──── standalone launcher (linux build of the .exe) ────"
+  NS_BIN="$LINUX_BIN" python3 "$ROOT/exe/test-exe.py" || exit 1
+  python3 "$ROOT/exe/verify-bundle.py" "$ROOT/exe/dist/NO-SIGNAL-03.17.exe" || exit 1
+else
+  echo "(skip: exe/dist/NO-SIGNAL-03.17-linux not built — run bash exe/build-exe.sh)"
+fi

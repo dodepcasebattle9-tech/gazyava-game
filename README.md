@@ -12,6 +12,23 @@
 
 ## 1. Как запустить
 
+### Windows: просто EXE
+
+В репозитории лежит готовый `NO-SIGNAL-03.17.exe` (1.8 МБ, PE32+ x86-64).
+Двойной клик — игра откроется отдельным окном. Внутри бинарника уже всё есть:
+код игры, three.js, процедурные текстуры и музыка. Никакой установки, никакого
+Python, никакого интернета. `NO-SIGNAL-03.17-windowed.exe` — то же самое без
+служебного окна консоли.
+
+Собрать себя самому:
+
+```bash
+python3 -m venv exe/.zig && exe/.zig/bin/pip install ziglang==0.13.0
+bash exe/build-exe.sh          # -> exe/dist/NO-SIGNAL-03.17.exe
+```
+
+### Из исходников (любая ОС)
+
 ES-модули не работают с `file://`, нужен любой статический сервер.
 
 ```bash
@@ -55,8 +72,16 @@ js/models.js        процедурные персонажи (риг, ткан�
 js/psx.js           рендер-конвейер PS1/PS2/DC + аналоговые постэффекты
 js/audio.js         WebAudio: генеративный эмбиент, synthwave, SFX, EAS-сирены
 js/data.js          предметы, каталог, квесты, диалоги, зоны
+exe/launcher.zig    нативный лаунчер: embedded-бандл, http на loopback, браузер
+exe/net_win.zig     winsock2 + ShellExecute/MessageBox (PE32+ без CRT)
+exe/net_posix.zig   то же для linux/mac — чтобы логику можно было тестировать
+exe/mkpak.py        пакует игру в exe/game.pak (вшивается через @embedFile)
+exe/build-exe.sh    сборка: windows console + windowed + linux
+exe/test-exe.py     проверка отдачи байт-в-байт, heartbeat, авто-выход
+exe/verify-bundle.py разбор PE + сверка бандла внутри .exe с деревом
 docs/STORY.md       дизайн-библия кампании на ~16 часов
 vendor/             three.js r160 (MIT) — лежит локально, CDN не нужен
+NO-SIGNAL-03.17.exe готовый билд для Windows x64
 ```
 
 ## 4. Проверка механик
@@ -82,25 +107,46 @@ bash tests/run-tests.sh
 Динамических теней нет, свет — несколько point-лайтов, текстуры рисуются на canvas
 один раз. Игра стабильно идёт на встроенной графике.
 
-## 6. Сборка standalone EXE (Windows 10/11 x64)
+## 6. Нативный EXE (`exe/`)
 
-### Вариант A — Neutralino (самый лёгкий, ~3 МБ)
+`exe/launcher.zig` — лаунчер на Zig, кросс-компилируемый в `PE32+ x86-64`.
+Он не «обёртка над папкой», а самостоятельный бинарник: файлы игры зашиты
+внутрь (`exe/game.pak`, собирается `exe/mkpak.py`) и отдаются из памяти.
+
+Что происходит по двойному клику:
+
+1. сокет **только** на `127.0.0.1`, порты 8735–8745 (иначе любой свободный);
+2. статика отдаётся из встроенного бандла, на диск не пишется ничего;
+3. ищется Edge → Chrome, игра открывается приложенческим окном
+   (`--app=...`, свой `--user-data-dir` в `%LOCALAPPDATA%\NO-SIGNAL-0317`),
+   то есть без вкладок и адресной строки;
+4. если Chromium не найден — дефолтный браузер через `ShellExecuteW`;
+5. страница шлёт heartbeat на `/__beat` каждые 10 с и `sendBeacon` при закрытии,
+   поэтому windowed-сборка завершается сама и не оставляет процесс.
+
+Исключительно нативные вызовы (`WS2_32`, `KERNEL32`, `SHELL32`, `USER32`) —
+без CRT, без DLL рядом с файлом, без установщика.
+
 ```bash
-npm i -g @neutralinojs/neu
-neu create nosignal && cd nosignal
-# скопировать содержимое этого проекта в resources/
-neu build --release
-# итог: dist/nosignal-windows_x64.exe
+bash exe/build-exe.sh       # windows console + windowed + linux build
+python3 exe/test-exe.py     # сервис/байты/heartbeat/shutdown на linux-сборке
+python3 exe/verify-bundle.py exe/dist/NO-SIGNAL-03.17.exe   # PE + целостность бандла
+python3 exe/package.py    # оба архива: -WINDOWS.zip и .zip
 ```
 
-### Вариант B — Electron (проще всего, ~90 МБ)
-```bash
-npm i -D electron electron-builder
-npx electron . --serve        # проверка
-npx electron-builder --win portable --x64
-# итог: dist/NO SIGNAL 03.17 Setup.exe / поративный .exe
-```
+Флаги лаунчера (для отладки): `--port=NNNN`, `--no-browser`, `--idle-exit=SEC`,
+`--max-requests=N`, `--version`.
+
+### Хочется другую обёртку
+
+| Вариант | Команда | Итог |
+|---|---|---|
+| Neutralino (~3 МБ) | `npm i -g @neutralinojs/neu && neu build --release` | `dist/nosignal-windows_x64.exe` |
+| Electron (~90 МБ) | `npm i -D electron electron-builder && npx electron-builder --win portable --x64` | portable/Setup .exe |
+| Tauri (~2 МБ, Rust) | `npm i -D @tauri-apps/cli && npx tauri init && npx tauri build` | `src-tauri/target/release/*.exe` |
+
 `main.js` для Electron:
+
 ```js
 const { app, BrowserWindow } = require("electron");
 const create = () => {
@@ -112,13 +158,9 @@ app.whenReady().then(create);
 app.on("window-all-closed", () => app.quit());
 ```
 
-### Вариант C — Tauri (маленький EXE, нужен Rust)
-```bash
-npm i -D @tauri-apps/cli && npx tauri init && npx tauri build
-```
-
 Сохранения лежат в `localStorage` (`nosignal_save_slot1..3`, `nosignal_autosave`,
-`nosignal_completed`, `nosignal_settings`) — в обёртках они переживают перезапуск.
+`nosignal_completed`, `nosignal_settings`) — в любой обёртке (и в профиле
+`%LOCALAPPDATA%\NO-SIGNAL-0317`) они переживают перезапуск.
 
 ## 7. Порт на Godot 4
 
