@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NO SIGNAL: 03:17</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{"imports":{"three":"./vendor/three.module.js"}}
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="gameCanvas"></canvas>
+
+  <!-- CRT / VHS overlays -->
+  <div id="crtOverlay" class="crt"></div>
+  <div id="vhsChrome" class="hidden">
+    <div class="vh-tl"><span class="recdot"></span><span class="vh-mode">PLAY</span> <span class="vh-sp">SP 0:00:00</span></div>
+    <div class="vh-tr" id="vhsStamp">03:17 AM</div>
+    <div class="vh-bl" id="vhsSignal">
+      <div class="vh-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <span>RF · NO SIGNAL</span>
+    </div>
+    <div class="vh-br" id="timecode">00:00:00:00</div>
+  </div>
+  <div id="eas" class="eas hidden">
+    <div class="easTop">
+      <div id="easHeader">EMERGENCY ALERT SYSTEM</div>
+      <div id="easSub">NO SIGNAL BROADCAST</div>
+    </div>
+    <div id="easBody"></div>
+    <div class="easBottom"><span id="easStamp">TAPE 03:17 AM</span><span class="easBars"><i></i><i></i><i></i><i></i></span></div>
+  </div>
+  <div id="vignette"></div>
+  <div id="damageFlash"></div>
+  <div id="fadeBlack"></div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="hudTopLeft">
+      <div class="hudBox">
+        <div class="hudLabel">HP <span id="hudHpText">100/100</span></div>
+        <div class="barOuter"><div id="hudHpBar" class="barFill hp"></div></div>
+        <div class="hudLabel">SIGNAL <span id="hudSigText">50/50</span></div>
+        <div class="barOuter"><div id="hudSigBar" class="barFill sig"></div></div>
+        <div class="hudLabel">FLOOD <span id="battText">100%</span></div>
+        <div class="barOuter"><div id="battFill" class="barFill batt"></div></div>
+      </div>
+      <div class="hudBox" id="hudItems">
+        <div class="hudLabel">DEVICES</div>
+        <div id="hudDeviceList">—</div>
+      </div>
+    </div>
+    <div id="hudTopRight">
+      <div class="hudBox clockBox">
+        <div id="hudClock">03:17</div>
+        <div class="hudSub">MALL 2009 · NO SIGNAL</div>
+      </div>
+      <div class="hudBox">
+        <div class="hudLabel">OBJECTIVE</div>
+        <div id="hudObjective">Проснись.</div>
+        <div id="hudQuestHint" class="hudSub"></div>
+      </div>
+    </div>
+    <div id="hudBottomCenter">
+      <div id="interactPrompt" class="hidden">[E] Осмотреть</div>
+      <div id="toast"></div>
+    </div>
+    <div id="hudBottomLeft">
+      <div class="hudBox controlsHint">
+        WASD — движение · SHIFT — бег · E — действие<br>
+        F — фонарь · V — камера · Q — каталог · TAB — инвентарь · J — квесты · ESC — пауза
+      </div>
+    </div>
+    <div id="crosshair"></div>
+    <div id="zoneLabel"></div>
+  </div>
+
+  <!-- Dialogue -->
+  <div id="dialogue" class="hidden">
+    <div id="dlgName">???</div>
+    <div id="dlgText"></div>
+    <div id="dlgChoices"></div>
+    <div class="dlgHint">[E] далее</div>
+  </div>
+
+  <!-- Main Menu -->
+  <div id="mainMenu">
+    <div class="menuBg"></div>
+    <div class="menuInner">
+      <div class="logoTop">PLAYSTATION®2 · DREAMCAST ERA · 2009</div>
+      <h1 class="logoTitle">NO SIGNAL<span class="logoTime">03:17</span></h1>
+      <div class="logoSub">ЗАБРОШЕННЫЙ ГОРОД · ЦИФРОВАЯ ТАЙНА · MALL 2009</div>
+      <div class="menuButtons">
+        <button class="menuBtn" id="btnContinue">CONTINUE</button>
+        <button class="menuBtn" id="btnNewGame">NEW GAME</button>
+        <button class="menuBtn" id="btnCollection">COLLECTION</button>
+        <button class="menuBtn" id="btnSettings">SETTINGS</button>
+        <button class="menuBtn" id="btnExit">EXIT</button>
+      </div>
+      <div class="menuFooter">
+        <span>© 2009 SIGNALWORKS · BUILD 03.17 · WEB VERTICAL SLICE</span>
+        <span id="menuSaveInfo">NO SAVE DATA</span>
+      </div>
+      <div class="menuHint">Нажми NEW GAME для начала. Управление: WASD + мышь. Геймпад поддерживается.</div>
+    </div>
+  </div>
+
+  <!-- Pause -->
+  <div id="pauseMenu" class="overlay hidden">
+    <div class="panel">
+      <h2>PAUSED · 03:17</h2>
+      <button class="menuBtn" id="btnResume">RESUME</button>
+      <button class="menuBtn" id="btnPauseCatalog">COLLECTION</button>
+      <button class="menuBtn" id="btnPauseInventory">INVENTORY</button>
+      <button class="menuBtn" id="btnPauseSave">SAVE</button>
+      <button class="menuBtn" id="btnPauseSettings">SETTINGS</button>
+      <button class="menuBtn" id="btnPauseQuit">QUIT TO MENU</button>
+    </div>
+  </div>
+
+  <!-- Settings -->
+  <div id="settingsMenu" class="overlay hidden">
+    <div class="panel wide">
+      <h2>SETTINGS</h2>
+      <div class="settingRow"><label>Громкость музыки</label><input type="range" id="setMusic" min="0" max="100" value="60"></div>
+      <div class="settingRow"><label>Громкость эффектов</label><input type="range" id="setSfx" min="0" max="100" value="80"></div>
+      <div class="settingRow"><label>Чувствительность мыши</label><input type="range" id="setSens" min="20" max="200" value="100"></div>
+      <div class="settingRow"><label>CRT-эффект (сканлайны)</label><input type="checkbox" id="setCrt" checked></div>
+      <div class="settingRow"><label>Качество картинки</label>
+        <select id="setQuality">
+          <option value="low">PS1 · 320 (grainy)</option>
+          <option value="med" selected>PS2 · 448 (classic)</option>
+          <option value="high">DREAMCAST · 576 (sharp)</option>
+        </select>
+      </div>
+      <div class="settingRow"><label>Яркость кинескопа</label><input type="range" id="setBrightness" min="60" max="160" value="100"></div>
+      <div class="settingRow"><label>Аналоговый шум (VHS)</label><input type="range" id="setAnalog" min="0" max="150" value="100"></div>
+      <div class="settingRow"><label>Камера</label>
+        <select id="setView"><option value="first" selected>От первого лица</option><option value="third">От третьего лица</option></select>
+      </div>
+      <div class="settingRow"><label>Инверсия Y</label><input type="checkbox" id="setInvertY"></div>
+      <button class="menuBtn" id="btnSettingsBack">BACK</button>
+    </div>
+  </div>
+
+  <!-- Save slots -->
+  <div id="saveMenu" class="overlay hidden">
+    <div class="panel wide">
+      <h2 id="saveTitle">SAVE / LOAD</h2>
+      <div id="saveSlots"></div>
+      <button class="menuBtn" id="btnSaveBack">BACK</button>
+    </div>
+  </div>
+
+  <!-- Collection -->
+  <div id="catalog" class="overlay hidden">
+    <div class="panel xwide">
+      <div class="panelHead"><h2>ELECTRONIC CATALOG · ЭЛЕКТРОННЫЙ КАТАЛОГ</h2><span id="catalogCount">0 / 0</span></div>
+      <div class="catalogLayout">
+        <div id="catalogGrid"></div>
+        <div id="catalogDetail">
+          <div class="catIcon" id="catIcon">?</div>
+          <h3 id="catName">Выбери запись</h3>
+          <div id="catRarity" class="rarity">—</div>
+          <p id="catDesc">Здесь появится описание найденного объекта.</p>
+          <div class="catMeta" id="catMeta"></div>
+        </div>
+      </div>
+      <button class="menuBtn" id="btnCatalogClose">CLOSE [Q]</button>
+    </div>
+  </div>
+
+  <!-- Inventory -->
+  <div id="inventory" class="overlay hidden">
+    <div class="panel wide">
+      <h2>INVENTORY · ИНВЕНТАРЬ</h2>
+      <div id="invList"></div>
+      <div id="invDetail">Выбери предмет. [E] использовать / выбросить нельзя — всё пригодится.</div>
+      <button class="menuBtn" id="btnInvClose">CLOSE [TAB]</button>
+    </div>
+  </div>
+
+  <!-- Quest log -->
+  <div id="questLog" class="overlay hidden">
+    <div class="panel wide">
+      <h2>QUEST LOG</h2>
+      <div id="questList"></div>
+      <button class="menuBtn" id="btnQuestClose">CLOSE</button>
+    </div>
+  </div>
+
+  <!-- Combat -->
+  <div id="combat" class="hidden">
+    <div id="combatEnemy">
+      <div id="combatEnemyName">GLITCH</div>
+      <div class="barOuter big"><div id="combatEnemyHp" class="barFill enemy"></div></div>
+      <div id="combatEnemyHpText">100/100</div>
+      <div id="combatEnemyDesc">Неизвестная сущность.</div>
+    </div>
+    <div id="combatLog"></div>
+    <div id="combatActions">
+      <button class="combatBtn" data-act="phone">📱 ТЕЛЕФОН<span>Отвлечь</span></button>
+      <button class="combatBtn" data-act="radio">📻 РАДИО<span>Помехи · урон</span></button>
+      <button class="combatBtn" data-act="console">🎮 ПРИСТАВКА<span>Спец-атака</span></button>
+      <button class="combatBtn" data-act="camera">📷 КАМЕРА<span>Найти уязвимость</span></button>
+      <button class="combatBtn" data-act="defend">🛡 ЗАЩИТА<span>Снизить урон</span></button>
+      <button class="combatBtn" data-act="flee">🏃 БЕГСТВО<span>Шанс уйти</span></button>
+    </div>
+    <div id="combatPlayer">
+      <span>HP <b id="combatHpText">100</b></span><span>SIGNAL <b id="combatSigText">50</b></span>
+      <span id="combatWeakness"></span>
+    </div>
+  </div>
+
+  <!-- Mini-game -->
+  <div id="minigame" class="overlay hidden">
+    <div class="panel">
+      <h2 id="mgTitle">ARCADE</h2>
+      <p id="mgDesc">Нажми [E] когда курсор в зелёной зоне!</p>
+      <div id="mgTrack"><div id="mgCursor"></div><div id="mgZone"></div></div>
+      <div id="mgResult"></div>
+      <button class="menuBtn" id="btnMgClose">CLOSE</button>
+    </div>
+  </div>
+
+  <!-- Game over / Ending -->
+  <div id="gameOver" class="overlay hidden">
+    <div class="panel">
+      <h2 class="red">SIGNAL LOST</h2>
+      <p id="goText">Ты проиграл. Глитч поглотил твой сигнал.</p>
+      <button class="menuBtn" id="btnRetry">RETRY FROM CHECKPOINT</button>
+      <button class="menuBtn" id="btnGoMenu">QUIT TO MENU</button>
+    </div>
+  </div>
+  <div id="ending" class="overlay hidden">
+    <div class="panel wide">
+      <h2 id="endTitle">ENDING</h2>
+      <div id="endText"></div>
+      <div id="endStats"></div>
+      <button class="menuBtn" id="btnEndMenu">BACK TO MENU</button>
+    </div>
+  </div>
+
+  <!-- Intro -->
+  <div id="intro" class="hidden">
+    <div class="introText">
+      <div class="vhsLine">PLAY ▶</div>
+      <div class="vhsLine dim">REC ● 03:17:00</div>
+      <h2>NO SIGNAL: 03:17</h2>
+      <p>Ты просыпаешься на холодном полу. Вокруг — тишина, неон и запах старой электроники.<br>Все часы показывают 03:17. В городе нет людей. Только устройства, которые всё ещё работают.</p>
+      <p class="dim">WASD — движение · Мышь — обзор · E — действие</p>
+      <button class="menuBtn" id="btnIntroStart">НАЧАТЬ</button>
+    </div>
+  </div>
+
+  <!-- Loading -->
+  <div id="loading">
+    <div class="loadBox">
+      <div class="loadTitle">NO SIGNAL: 03:17</div>
+      <div class="loadBarOuter"><div id="loadBar"></div></div>
+      <div id="loadText">Загрузка Mall 2009…</div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/game.js"></script>
+</body>
+</html>
