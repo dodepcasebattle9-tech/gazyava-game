@@ -16,6 +16,7 @@ export class AudioEngine {
     this.sfxGain = this.ctx.createGain(); this.sfxGain.gain.value = this.sfxVol; this.sfxGain.connect(this.master);
     this.startAmbient("mall");
     this.startMusic();
+    this.startAmbientMusic();
   }
   setMusicVol(v) { this.musicVol = v; if (this.musicGain) this.musicGain.gain.value = v * 0.5; }
   setSfxVol(v) { this.sfxVol = v; if (this.sfxGain) this.sfxGain.gain.value = v; }
@@ -127,7 +128,7 @@ export class AudioEngine {
     tick();
     this.musicTimer = setInterval(tick, 240);
   }
-  setZone(zone) { if (zone!==this.currentZone) this.startAmbient(zone); }
+  setZone(zone) { this.setMood(zone); if (zone!==this.currentZone) this.startAmbient(zone); }
 
   // ---------- ANALOG HORROR LAYER ----------
   _noiseBuf(dur=0.2){
@@ -238,4 +239,128 @@ export class AudioEngine {
     src.buffer=b; const f=this.ctx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=480;
     const g=this.ctx.createGain(); g.gain.value=0.05*(this.sfxVol||0.8);
     src.connect(f); f.connect(g); g.connect(this.sfxGain||this.master); src.start(); }
+
+  /* ============ AMBIENT MUSIC ENGINE ============
+     Generative, original, no samples: slow evolving pads over a synthesised
+     reverb tail, sparse music-box motifs, sub drone, tape flutter.
+     Each location has its own chord set, timbre and tempo. */
+  MOODS_ = {
+    mall:      { chords:[[110,164.81,220,246.94],[98,146.83,196,233.08],[87.31,130.81,174.61,207.65]], root:55,  cutoff:760,  wet:0.55, rate:11, box:0.30, drift:0.9 },
+    atrium:    { chords:[[110,164.81,220,246.94],[98,146.83,196,233.08]], root:55, cutoff:820, wet:0.6, rate:12, box:0.32, drift:1 },
+    arcade:    { chords:[[130.81,196,261.63,329.63],[116.54,174.61,233.09,293.66]], root:65.4, cutoff:1200, wet:0.42, rate:8, box:0.55, drift:1.4 },
+    food:      { chords:[[98,146.83,196,246.94],[87.31,130.81,174.61,207.65]], root:49, cutoff:620, wet:0.5, rate:13, box:0.22, drift:0.7 },
+    service:   { chords:[[73.42,110,146.83,164.81],[65.41,98,130.81,146.83]], root:36.7, cutoff:420, wet:0.35, rate:15, box:0.1, drift:0.5 },
+    security:  { chords:[[92.5,138.59,185,220],[82.41,123.47,164.81,196]], root:41.2, cutoff:520, wet:0.45, rate:14, box:0.18, drift:0.6 },
+    server:    { chords:[[146.83,220,293.66,369.99],[130.81,196,261.63,311.13]], root:73.4, cutoff:1500, wet:0.6, rate:7, box:0.42, drift:1.8 },
+    residential:{ chords:[[87.31,130.81,174.61,220],[77.78,116.54,155.56,196]], root:43.6, cutoff:600, wet:0.58, rate:13, box:0.26, drift:0.8 },
+    underground:{ chords:[[65.41,98,130.81,155.56],[58.27,87.31,116.54,138.59]], root:29.1, cutoff:340, wet:0.7, rate:16, box:0.12, drift:0.4 },
+    combat:    { chords:[[116.54,174.61,233.09,277.18]], root:58.27, cutoff:900, wet:0.3, rate:5, box:0.6, drift:2.2 },
+  };
+  initReverb() {
+    if (!this.ctx || this.reverb) return;
+    const ctx = this.ctx, dur = 2.8, sr = ctx.sampleRate;
+    const buf = ctx.createBuffer(2, Math.floor(sr * dur), sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < d.length; i++) {
+        const t = i / d.length;
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 2.6) * (1 - t * 0.2);
+      }
+    }
+    const cv = ctx.createConvolver(); cv.buffer = buf;
+    const wet = ctx.createGain(); wet.gain.value = 0.5;
+    cv.connect(wet); wet.connect(this.master);
+    this.reverb = cv;
+  }
+  setMood(zone) {
+    if (!this.ctx) return;
+    const m = this.MOODS_[zone] || this.MOODS_.mall;
+    this.mood = m;
+    if (this.ambFilter) this.ambFilter.frequency.setTargetAtTime(m.cutoff, this.ctx.currentTime, 2.5);
+    if (this.ambWet) this.ambWet.gain.setTargetAtTime(m.wet * 0.6, this.ctx.currentTime, 2.5);
+    if (this.ambDetune) this.ambDetune.setTargetAtTime((Math.random() - 0.5) * 14 * m.drift, this.ctx.currentTime, 4);
+    if (this.ambRoot) this.ambRoot.frequency.setTargetAtTime(m.root, this.ctx.currentTime, 3);
+  }
+  startAmbientMusic() {
+    if (!this.ctx || this._ambStarted) return;
+    this._ambStarted = true;
+    this.initReverb();
+    const ctx = this.ctx, m = this.mood = this.MOODS_.mall;
+    const bus = ctx.createGain(); bus.gain.value = 0.0001;
+    const filter = this.ambFilter = ctx.createBiquadFilter();
+    filter.type = "lowpass"; filter.frequency.value = m.cutoff; filter.Q.value = 0.9;
+    const wet = this.ambWet = ctx.createGain(); wet.gain.value = m.wet * 0.6;
+    bus.connect(filter); filter.connect(this.musicGain || ctx.destination);
+    filter.connect(wet); wet.connect(this.reverb);
+    // slow swell LFO on the bus
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.045;
+    const lfoG = ctx.createGain(); lfoG.gain.value = 0.12;
+    lfo.connect(lfoG); lfoG.connect(bus.gain); lfo.start();
+    bus.gain.setTargetAtTime(0.30, ctx.currentTime, 6);
+    this.ambBus = bus;
+    // sub drone
+    const sub = ctx.createOscillator(); sub.type = "sine"; sub.frequency.value = m.root;
+    this.ambRoot = sub.frequency;
+    const subG = ctx.createGain(); subG.gain.value = 0.20;
+    sub.connect(subG); subG.connect(bus); sub.start();
+    // three detuned pads
+    this.ambDetune = ctx.createGain();
+    this.pads = [0, 1, 2].map(i => {
+      const o = ctx.createOscillator();
+      o.type = i === 1 ? "triangle" : "sawtooth";
+      o.frequency.value = 220;
+      const g = ctx.createGain(); g.gain.value = 0.07 - i * 0.015;
+      o.connect(g); g.connect(bus);
+      o.detune.value = (i - 1) * 7;
+      o.start();
+      return { o, g };
+    });
+    // tape flutter on the pads
+    const fl = ctx.createOscillator(); fl.frequency.value = 5.2;
+    const flG = ctx.createGain(); flG.gain.value = 6 * m.drift;
+    fl.connect(flG); flG.connect(this.pads[0].o.detune); fl.start();
+    this._padChord = 0;
+    const stepChord = () => {
+      if (!this.ctx) return;
+      const mm = this.mood || m;
+      const ch = mm.chords[this._padChord % mm.chords.length]; this._padChord++;
+      const t = this.ctx.currentTime;
+      this.pads.forEach((p, i) => {
+        const f = ch[i % ch.length] * (i === 2 ? 2 : 1);
+        p.o.frequency.cancelScheduledValues(t);
+        p.o.frequency.setTargetAtTime(f, t, 2.4);
+        p.g.gain.setTargetAtTime(0.055 - i * 0.012, t, 2.0);
+      });
+      this._ambTimer = setTimeout(stepChord, (mm.rate + Math.random() * 4) * 1000);
+    };
+    stepChord();
+    // sparse music-box motifs
+    const boxNote = () => {
+      if (!this.ctx) return;
+      const mm = this.mood || m;
+      if (Math.random() < (mm.box || 0.3)) {
+        const ch = mm.chords[Math.floor(Math.random() * mm.chords.length)];
+        const f = ch[Math.floor(Math.random() * ch.length)] * (Math.random() < 0.35 ? 4 : 2);
+        this.blipTone(f, 1.6, "sine", 0.055, this.ambBus);
+        if (Math.random() < 0.4) setTimeout(() => this.blipTone(f * 1.5, 1.4, "sine", 0.04, this.ambBus), 620);
+      }
+      this._boxTimer = setTimeout(boxNote, 2600 + Math.random() * 5200);
+    };
+    boxNote();
+  }
+  blipTone(freq, dur, type, vol, dest) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator(); o.type = type || "sine"; o.frequency.value = freq;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, (vol || 0.1) * (this.musicVol || 0.6)), t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(dest || this.sfxGain || this.master);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+  duckAmbient(on) {
+    if (!this.ctx || !this.ambBus) return;
+    this.ambBus.gain.setTargetAtTime(on ? 0.09 : 0.30, this.ctx.currentTime, 0.9);
+  }
 }

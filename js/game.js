@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ITEMS, CATALOG, QUESTS, DIALOGUES, ZONES } from './data.js';
 import { AudioEngine } from './audio.js';
 import { PSX, PostFX, Analog, patchScene } from './psx.js';
+import { buildHuman, poseRig, poseState, buildGlitchModel, animateGlitch, printShirt, printJeans, printSneaker, printHair, printKnit } from './models.js';
 
 const $ = id => document.getElementById(id);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -53,8 +54,9 @@ let flashlight=null, flashOn=false, postfx=null, viewmodel=null, vmParts={};
 let firstPerson=true, battery=100, dread=0, stepAcc=0, lastStepAt=0;
 let entity={ x:20, z:-12, mode:"idle", speed:2.15, cool:0, seen:false, tx:20, tz:-12 };
 let signalLoss=0, baseLights=[], ANALOG_SCALE=1;
+let cut={ active:false, t:0, dur:14, phase:0 };
 const worldRefs={vending:null,vendingCollider:null,door:null,doorCollider:null,pickups:[]};
-let walkTime=0, zoneId="atrium", mgAnim=null, gpPrevA=false, overlayReturn="playing", dragLook=null, damageFlash=0;
+let walkTime=0, idleAnim=0, zoneId="atrium", mgAnim=null, gpPrevA=false, overlayReturn="playing", dragLook=null, damageFlash=0;
 let canvas=$("gameCanvas");
 
 function setLoad(p,t){ $("loadBar").style.width=p+"%"; $("loadText").textContent=t; }
@@ -125,21 +127,53 @@ function applyQuality(){
 /* First-person hands + flashlight body, parented to the camera. */
 function buildViewmodel(){
   viewmodel = new THREE.Group();
-  const skin = new THREE.MeshLambertMaterial({color:0xc9a288, flatShading:true});
-  const dark = new THREE.MeshLambertMaterial({color:0x2b3a4d, flatShading:true});
-  const metal = new THREE.MeshLambertMaterial({color:0x9aa6b2, flatShading:true});
-  const lamp = new THREE.MeshBasicMaterial({color:0xfff3c4});
-  const armR = new THREE.Group();
-  const sleeve = box(0.11,0.11,0.34, dark, 0,0,0); sleeve.rotation.x=0.25; armR.add(sleeve);
-  const hand = box(0.10,0.10,0.12, skin, 0.005,-0.03,-0.24); armR.add(hand);
-  const body = box(0.075,0.075,0.26, metal, 0.01,-0.02,-0.34); armR.add(body);
-  const head = box(0.09,0.09,0.05, metal, 0.01,-0.02,-0.49); armR.add(head);
-  const glass = box(0.06,0.06,0.02, lamp, 0.01,-0.02,-0.52); armR.add(glass);
-  armR.position.set(0.30,-0.34,-0.66);
-  const armL = new THREE.Group();
-  const sleeveL = box(0.11,0.11,0.30, dark, 0,0,0); sleeveL.rotation.x=0.4; armL.add(sleeveL);
-  const handL = box(0.10,0.10,0.12, skin, 0.0,-0.05,-0.2); armL.add(handL);
-  armL.position.set(-0.26,-0.32,-0.58);
+  const f=fabrics();
+  const skin  = new THREE.MeshLambertMaterial({color:0xd9b394, flatShading:true});
+  const shirt = new THREE.MeshLambertMaterial({map:f.shirt, flatShading:true, color:0x2a2c36});
+  const under = new THREE.MeshLambertMaterial({color:0xdedbd2, flatShading:true});
+  const glove = new THREE.MeshLambertMaterial({color:0x14161c, flatShading:true});
+  const metal = new THREE.MeshLambertMaterial({color:0x8d949c, flatShading:true});
+  const lamp  = new THREE.MeshBasicMaterial({color:0xfff3c4});
+
+  // RIGHT ARM: black short band-tee sleeve -> white long undersleeve -> fingerless glove -> flashlight
+  const armR=new THREE.Group();
+  const shortSleeve=new THREE.Mesh(new THREE.CylinderGeometry(0.062,0.058,0.17,6), shirt);
+  shortSleeve.rotation.x=Math.PI/2; shortSleeve.position.set(0,0,-0.10); armR.add(shortSleeve);
+  const fore=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.046,0.20,6), under);
+  fore.rotation.x=Math.PI/2; fore.position.set(0,-0.01,-0.27); armR.add(fore);
+  const palm=new THREE.Mesh(new THREE.BoxGeometry(0.075,0.075,0.09), glove);
+  palm.position.set(0,-0.02,-0.40); armR.add(palm);
+  for(let i=0;i<3;i++){
+    const fg=new THREE.Mesh(new THREE.BoxGeometry(0.018,0.05,0.055), skin);
+    fg.position.set(-0.022+i*0.022,-0.02,-0.46); armR.add(fg);
+  }
+  const thumb=new THREE.Mesh(new THREE.BoxGeometry(0.022,0.05,0.05), skin);
+  thumb.position.set(0.045,-0.03,-0.43); thumb.rotation.z=0.5; armR.add(thumb);
+  // flashlight body
+  const fbody=new THREE.Mesh(new THREE.CylinderGeometry(0.032,0.035,0.22,8), metal);
+  fbody.rotation.x=Math.PI/2; fbody.position.set(0,-0.025,-0.52); armR.add(fbody);
+  const fhead=new THREE.Mesh(new THREE.CylinderGeometry(0.048,0.038,0.05,8), glove);
+  fhead.rotation.x=Math.PI/2; fhead.position.set(0,-0.025,-0.645); armR.add(fhead);
+  const glass=new THREE.Mesh(new THREE.CylinderGeometry(0.042,0.042,0.012,8), lamp);
+  glass.rotation.x=Math.PI/2; glass.position.set(0,-0.025,-0.672); armR.add(glass);
+  armR.position.set(0.22,-0.30,-0.58);
+  armR.rotation.set(0.06,-0.10,0.05);
+
+  // LEFT ARM: sleeve + glove, hangs in front (holds the tape / camera strap)
+  const armL=new THREE.Group();
+  const ssL=new THREE.Mesh(new THREE.CylinderGeometry(0.062,0.058,0.16,6), shirt);
+  ssL.rotation.x=Math.PI/2; ssL.position.set(0,0,-0.09); armL.add(ssL);
+  const foreL=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.046,0.20,6), under);
+  foreL.rotation.x=Math.PI/2; foreL.position.set(0,-0.01,-0.26); armL.add(foreL);
+  const palmL=new THREE.Mesh(new THREE.BoxGeometry(0.075,0.075,0.085), glove);
+  palmL.position.set(0,-0.02,-0.385); armL.add(palmL);
+  for(let i=0;i<3;i++){
+    const fg=new THREE.Mesh(new THREE.BoxGeometry(0.018,0.05,0.05), skin);
+    fg.position.set(-0.022+i*0.022,-0.02,-0.44); armL.add(fg);
+  }
+  armL.position.set(-0.24,-0.34,-0.52);
+  armL.rotation.set(0.16,0.16,-0.08);
+
   viewmodel.add(armR); viewmodel.add(armL);
   vmParts.armR=armR; vmParts.armL=armL; vmParts.glass=glass; vmParts.lampMat=lamp;
   camera.add(viewmodel);
@@ -377,68 +411,53 @@ function limb(w,h,d,color,x,y,z){
   const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:0.8}));
   m.position.set(x,y,z); scene.add(m); return m;
 }
-function buildHumanoid(opts){
-  const g=new THREE.Group();
-  const skin=opts.skin||0xf2c9a0, shirt=opts.shirt||0x2a4a6e, pants=opts.pants||0x1a1a2e, cap=opts.cap||0x111111;
-  const matS=new THREE.MeshStandardMaterial({color:skin,roughness:0.8});
-  const matSh=new THREE.MeshStandardMaterial({color:shirt,roughness:0.8});
-  const matP=new THREE.MeshStandardMaterial({color:pants,roughness:0.8});
-  const matC=new THREE.MeshStandardMaterial({color:cap,roughness:0.6});
-  const torso=new THREE.Mesh(new THREE.BoxGeometry(0.55,0.7,0.3),matSh); torso.position.y=1.15; g.add(torso);
-  const head=new THREE.Mesh(new THREE.BoxGeometry(0.34,0.36,0.32),matS); head.position.y=1.68; g.add(head);
-  const capM=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.12,0.38),matC); capM.position.y=1.9; g.add(capM);
-  const brim=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.05,0.2),matC); brim.position.set(0,1.86,0.26); g.add(brim);
-  // eyes (dark)
-  const eyeMat=new THREE.MeshBasicMaterial({color:0x0a0a0a});
-  [-0.08,0.08].forEach(x=>{ const e=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.05,0.02),eyeMat); e.position.set(x,1.7,0.17); g.add(e); });
-  function arm(side){
-    const pivot=new THREE.Group(); pivot.position.set(0.34*side,1.42,0);
-    const a=new THREE.Mesh(new THREE.BoxGeometry(0.14,0.55,0.14),matSh); a.position.y=-0.27; pivot.add(a);
-    const hand=new THREE.Mesh(new THREE.BoxGeometry(0.12,0.14,0.12),matS); hand.position.y=-0.6; pivot.add(hand);
-    g.add(pivot); return pivot;
-  }
-  function leg(side){
-    const pivot=new THREE.Group(); pivot.position.set(0.14*side,0.82,0);
-    const l=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.8,0.2),matP); l.position.y=-0.4; pivot.add(l);
-    const shoe=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.1,0.3),matC); shoe.position.set(0,-0.78,0.05); pivot.add(shoe);
-    g.add(pivot); return pivot;
-  }
-  const parts={group:g, torso, head, armL:arm(-1), armR:arm(1), legL:leg(-1), legR:leg(1)};
-  scene.add(g);
-  return parts;
+/* Shared printed fabrics — generated once, reused by the hero and every NPC. */
+let FABRIC=null;
+function fabrics(){
+  if(!FABRIC) FABRIC={ shirt:printShirt(), jeans:printJeans(), shoe:printSneaker(), hair:printHair(), knit:printKnit() };
+  return FABRIC;
 }
 function buildPlayer(){
-  playerParts=buildHumanoid({shirt:0x2a4a6e,pants:0x1a1a2e,cap:0x0a0a0a});
+  const f=fabrics();
+  // 2000s look: band tee over a white long sleeve, baggy tribal denim,
+  // fingerless gloves, shaggy hair falling over the face.
+  playerParts=buildHuman({
+    skin:0xd9b394, hairStyle:"shag", gloves:true, jacket:false, beanie:false,
+    shirtTex:f.shirt, pantsTex:f.jeans, shoeTex:f.shoe, hairTex:f.hair,
+    sleeveColor:0xdedbd2, height:1.0, build:0.98,
+  });
   player=playerParts.group;
   player.position.set(S.pos.x,0,S.pos.z);
 }
 function buildNPCs(){
+  const f=fabrics();
   const defs=[
-    {id:"mannequin", x:-5,z:-2, shirt:0x8a2a4a, skin:0xe8e0d0, cap:0x222222, name:"Девушка-манекен"},
-    {id:"guard", x:-20,z:12, shirt:0x1a3a2a, skin:0x9a9a9a, cap:0x0a2a1a, name:"Охранник-статика"},
-    {id:"kid", x:22,z:-10, shirt:0xff9f0a, skin:0xf2c9a0, cap:0xff2d95, name:"Ребёнок в аркаде"},
+    {id:"mannequin", x:-5, z:-2, name:"Девушка-манекен",
+     opt:{ skin:0xe8e0d0, hairStyle:"long", gloves:false, height:0.98, build:0.9,
+       shirtTex:f.shirt, pantsTex:f.jeans, shoeTex:f.shoe, hairTex:f.hair,
+       sleeveColor:0xb9b3a8, shirtTint:0xff6fa5, pantsTint:0x9aa0b8 }},
+    {id:"guard", x:-20, z:12, name:"Охранник-статика",
+     opt:{ skin:0x9a9a9a, hairStyle:"short", gloves:false, height:1.05, build:1.08,
+       shirtTex:f.shirt, pantsTex:f.jeans, shoeTex:f.shoe, hairTex:f.hair,
+       sleeveColor:0x1e3a2c, shirtTint:0x4a6a5a, pantsTint:0x2a2a2f }},
+    {id:"kid", x:22, z:-10, name:"Ребёнок в аркаде",
+     opt:{ skin:0xf2c9a0, hairStyle:"shag", gloves:false, beanie:true, height:0.82, build:0.92,
+       shirtTex:f.shirt, pantsTex:f.jeans, shoeTex:f.shoe, hairTex:f.hair,
+       sleeveColor:0xf0efe8, shirtTint:0xff9f0a, pantsTint:0x30364a }},
   ];
+  npcs.length=0;
   defs.forEach(d=>{
-    const p=buildHumanoid(d);
-    p.group.position.set(d.x,0,d.z);
-    p.group.rotation.y=rand(0,6.28);
-    npcs.push({...d, parts:p, baseY:0});
+    const r=buildHuman(d.opt);
+    r.group.position.set(d.x,0,d.z);
+    r.group.rotation.y=rand(0,6.28);
+    npcs.push(Object.assign({},d,{ rig:r, parts:r, phase:rand(0,6.28), baseY:0 }));
   });
 }
 function buildGlitch(){
-  const g=new THREE.Group();
-  const mat=new THREE.MeshBasicMaterial({color:0xff2d95,wireframe:true});
-  const mat2=new THREE.MeshBasicMaterial({color:0x00e5ff,wireframe:true});
-  const torso=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.8,0.35),mat); torso.position.y=1.15; g.add(torso);
-  const head=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.42,0.38),mat2); head.position.y=1.75; g.add(head);
-  const eyeM=new THREE.MeshBasicMaterial({color:0xff0000});
-  [-0.1,0.1].forEach(x=>{ const e=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.08,0.05),eyeM); e.position.set(x,1.78,0.2); g.add(e); });
-  [-1,1].forEach(s=>{ const a=new THREE.Mesh(new THREE.BoxGeometry(0.15,0.7,0.15),mat); a.position.set(0.4*s,1.1,0); g.add(a);
-    const l=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.85,0.2),mat2); l.position.set(0.15*s,0.42,0); g.add(l); });
-  g.position.set(20,0,-12);
-  g.visible=false;
-  scene.add(g);
-  glitchMesh=g;
+  glitchMesh=buildGlitchModel();
+  glitchMesh.position.set(20,0,-12);
+  glitchMesh.visible=false;
+  scene.add(glitchMesh);
   glitchState={hp:120,maxHp:120,active:false,weakness:null};
 }
 function buildInteractables(){
@@ -555,6 +574,40 @@ function buildInteractables(){
   addInteract("arcadeCab","Игровой автомат",20,-7,2.2,()=>{
     startMinigame();
   });
+  // shop-window mirror: actually look at the character model
+  addInteract("mirror","Витрина с отражением",4,-3,2.4,()=>{
+    S.flags.sawSelf=true;
+    gameState="mirror";
+    player.visible=true;
+    if(viewmodel) viewmodel.visible=false;
+    audio.blip(1400,0.1,"sine",0.1);
+    addCatalog("heroSelf");
+    poseState(playerParts,"stand",0);
+    const start=performance.now();
+    const oldZone=zoneId;
+    (function mirrorFrame(){
+      const t=(performance.now()-start)/1000;
+      poseState(playerParts,"stand",t);
+      const a2=Math.sin(t*0.35)*0.9;
+      camera.position.set(player.position.x+Math.sin(a2)*1.5, 1.5+Math.sin(t*0.6)*0.12, player.position.z+Math.cos(a2)*1.5);
+      camera.lookAt(player.position.x,1.35,player.position.z);
+      Analog.grain=0.10; Analog.bleed=3;
+      if(gameState==="mirror" && t<7) requestAnimationFrame(mirrorFrame);
+      else {
+        gameState="playing";
+        player.visible=!firstPerson;
+        if(viewmodel) viewmodel.visible=firstPerson;
+        Analog.grain=0.05;
+        showDialogue({name:"ВИТРИНА",lines:[
+          "В стекле — ты. Каскад падает на глаза, двухслойная футболка, балахон с трайблом, перчатки без пальцев.",
+          "На бирке, торчащей из воротника, набрано: «MALL 2009 · КАДР 03:17 · СОБСТВЕННОСТЬ СИСТЕМЫ».",
+          "Отражение моргает на долю секунды позже, чем ты."
+        ],choices:[]});
+        toast("Записано в каталог: ОТРАЖЕНИЕ");
+        autosave();
+      }
+    })();
+  });
   // info desk lore
   addInteract("info","Стойка информации",0,4,2.2,()=>{
     showDialogue({name:"СТОЙКА",lines:["Брошюра: «MALL 2009 — ОТКРЫТО 24 ЧАСА». На обороте от руки: «Не верь часам. Они врут все вместе»."],choices:[]});
@@ -619,7 +672,7 @@ function initInput(){
     $("hud").classList.remove("hidden");
     const vc=$("vhsChrome"); if(vc) vc.classList.remove("hidden");
     updateObjective();
-    openingBroadcast();
+    startCutscene();
   };
   $("btnRetry").onclick=()=>{ audio.uiSelect(); retryCheckpoint(); };
   $("btnGoMenu").onclick=()=>{ audio.uiSelect(); quitToMenu(); };
@@ -925,6 +978,7 @@ function toggleQuests(){
 
 // ---------- COMBAT ----------
 function startCombat(){
+  audio.duckAmbient(true); audio.setMood("combat");
   if(!glitchMesh.visible) glitchMesh.visible=true;
   glitchState.hp=glitchState.maxHp; glitchState.active=true; glitchState.weakness=null;
   gameState="combat";
@@ -949,63 +1003,83 @@ function updateCombatUI(){
   $("combatWeakness").textContent=glitchState.weakness?("УЯЗВИМОСТЬ: "+glitchState.weakness):"";
   document.querySelectorAll(".combatBtn").forEach(b=>{
     const act=b.dataset.act;
-    b.disabled = combatBusy || (act==="flee" && S.signal<10);
+    b.disabled = combatBusy || (act==="flee" && S.signal<10) || (act==="medkit" && !S.inventory.includes("medkit"));
   });
 }
 function combatAction(act){
   if(combatBusy || gameState!=="combat") return;
   combatBusy=true;
-  let dmg=0, playerText="", enemyText="";
-  const hasPhone=S.inventory.includes("phone"), hasRadio=S.inventory.includes("radio"),
-        hasConsole=S.inventory.includes("console"), hasCamera=S.inventory.includes("camera");
+  let dmg=0, playerText="", enemyText="", skipEnemy=false;
+  const weak=glitchState.weakness;
+  const has=(id)=>S.inventory.includes(id);
   if(act==="phone"){
-    if(!hasPhone){ combatLog("У тебя нет телефона."); combatBusy=false; return; }
-    glitchState.distracted=3; playerText="📱 Ты звонишь. Глитч отвлекается на звонок.";
-    dmg=4;
+    if(!has("phone")){ combatLog("У тебя нет телефона."); combatBusy=false; return; }
+    S.signal=clamp(S.signal-3,0,S.maxSignal);
+    glitchState.distracted=2;
+    dmg=weak==="phone"?18+rand(0,6):6;
+    playerText="📱 Ты набираешь номер. Из динамиков Глитча идёт гудок."+(weak==="phone"?" СЛАБОЕ МЕСТО!":"");
+    audio.blip(440,0.12,"square",0.14);
   } else if(act==="radio"){
-    if(!hasRadio){ combatLog("Нет радио."); combatBusy=false; return; }
-    S.signal=clamp(S.signal-5,0,S.maxSignal);
-    const mult=glitchState.weakness==="radio"?2:1;
-    dmg=(10+rand(0,6))*mult; playerText="📻 Помехи бьют по Глитчу."+(mult>1?" КРИТ!":"");
-    audio.staticBurst(0.3);
+    if(!has("radio")){ combatLog("Нет радио."); combatBusy=false; return; }
+    S.signal=clamp(S.signal-6,0,S.maxSignal);
+    dmg=(12+rand(0,6))*(weak==="radio"?2.2:1);
+    if(weak==="radio"||Math.random()<0.25){ glitchState.stunned=true; }
+    playerText="📻 Широковещание в упор."+(weak==="radio"?" КРИТ ПО УЯЗВИМОСТИ!":"");
+    audio.staticBurst(0.35);
   } else if(act==="console"){
-    if(!hasConsole){ combatLog("Нет приставки."); combatBusy=false; return; }
-    S.signal=clamp(S.signal-10,0,S.maxSignal);
-    const mult=glitchState.weakness==="console"?2.5:1.6;
-    dmg=(8+rand(0,8))*mult; playerText="🎮 Спец-атака приставки!"+(mult>1.6?" КРИТ!":"");
+    if(!has("console")){ combatLog("Нет приставки."); combatBusy=false; return; }
+    if(S.signal<10){ combatLog("SIGNAL слишком мал для спец-атаки."); combatBusy=false; return; }
+    S.signal=clamp(S.signal-12,0,S.maxSignal);
+    dmg=(14+rand(0,10))*(weak==="console"?2.4:1.3);
+    playerText="🎮 КОД ВВЕДЁН: ↑↑↓↓ — спец-атака!"+(weak==="console"?" КРИТ!":"");
+    audio.blip(880,0.1,"square",0.16); setTimeout(()=>audio.blip(1320,0.12,"square",0.14),90);
   } else if(act==="camera"){
-    if(!hasCamera){ combatLog("Нет камеры."); combatBusy=false; return; }
+    if(!has("camera")){ combatLog("Нет камеры."); combatBusy=false; return; }
+    S.signal=clamp(S.signal-2,0,S.maxSignal);
     const w=["radio","console","phone"][Math.floor(Math.random()*3)];
     glitchState.weakness=w;
-    playerText="📷 Камера видит: уязвимость — "+w.toUpperCase()+"!";
-    dmg=6; audio.blip(1500,0.08,"square",0.12);
+    dmg=4;
+    playerText="📷 Вспышка. Слой за слоем: слабое место — "+w.toUpperCase()+".";
+    audio.blip(1500,0.08,"square",0.12);
+    signalLoss=Math.max(signalLoss,0.45);
+  } else if(act==="medkit"){
+    if(!has("medkit")){ combatLog("Нет аптечки."); combatBusy=false; return; }
+    removeItem("medkit"); S.hp=clamp(S.hp+45,0,S.maxHp);
+    playerText="💊 Аптечка. HP +45."; audio.pickup();
   } else if(act==="defend"){
-    defending=true; playerText="🛡 Ты защищаешься.";
-    dmg=0;
+    defending=true; playerText="🛡 Ты прижимаешься к стене и закрываешься."; dmg=0;
   } else if(act==="flee"){
-    if(Math.random()<0.6){ combatLog("Ты убегаешь в зал."); endCombat(false,true); return; }
-    playerText="Не удалось убежать!"; dmg=0;
+    S.fleeTries=(S.fleeTries||0)+1;
+    if(Math.random()<0.45+S.fleeTries*0.18){
+      S.fleeTries=0; combatLog("Ты вырываешься и убегаешь в зал."); endCombat(false,true); return;
+    }
+    playerText="Помехи сцепляются — убежать не удалось!"; dmg=0;
   }
-  glitchState.hp-=dmg;
-  combatLog(playerText+(dmg?` (-${dmg} HP)`:""));
-  if(glitchState.hp<=0){ updateCombatUI(); setTimeout(()=>winCombat(),500); return; }
-  // enemy turn
+  if(dmg) glitchState.hp-=Math.round(dmg);
+  combatLog(playerText+(dmg?` (-${Math.round(dmg)} HP)`:""));
+  updateCombatUI();
+  if(glitchState.hp<=0){ setTimeout(()=>winCombat(),520); return; }
   setTimeout(()=>{
-    if(glitchState.distracted>0){ glitchState.distracted--; enemyText="Глитч отвлечён и атакует слабо (-2 HP)."; S.hp-=2; }
-    else {
-      let eDmg=defending?5:(10+Math.floor(Math.random()*8));
-      S.hp-=eDmg;
-      enemyText=`Глитч атакует (-${eDmg} HP).`;
-      damageFlash=0.4;
-      audio.hurt();
+    if(glitchState.stunned){
+      glitchState.stunned=false;
+      enemyText="Глитч рассыпается на кадры и не может ударить.";
+    } else if(glitchState.distracted>0){
+      glitchState.distracted--;
+      const d=2+Math.floor(Math.random()*3);
+      S.hp-=d; enemyText=`Глитч бьёт невпопад (-${d} HP).`;
+    } else {
+      const base=defending?4:(9+Math.floor(Math.random()*8));
+      S.hp-=base;
+      enemyText=`Глитч проходит сквозь тебя (-${base} HP).`;
+      damageFlash=defending?0.18:0.45;
+      audio.hurt(); signalLoss=Math.max(signalLoss,defending?0.2:0.55);
     }
     defending=false;
     combatLog(enemyText);
-    if(S.hp<=0){ updateCombatUI(); setTimeout(()=>loseCombat(),500); return; }
-    combatBusy=false;
     updateCombatUI();
-  }, 700);
-  updateCombatUI();
+    if(S.hp<=0){ setTimeout(()=>loseCombat(),520); return; }
+    combatBusy=false;
+  }, 640);
 }
 function winCombat(){
   S.kills++; S.glitchDefeated=true;
@@ -1025,6 +1099,9 @@ function loseCombat(){
 function endCombat(won,fled){
   $("combat").classList.add("hidden");
   combatBusy=false;
+  S.fleeTries=0;
+  audio.duckAmbient(false);
+  audio.setMood(zoneId);
   if(won){ gameState="playing"; }
   else if(fled){ gameState="playing"; combatLog(""); $("combatLog").innerHTML=""; }
   else { gameState="paused"; }
@@ -1096,6 +1173,7 @@ function closeMinigame(){
 
 // ---------- ENDINGS ----------
 function triggerEnding(type){
+  audio.duckAmbient(true);
   gameState="ending";
   $("ending").classList.remove("hidden");
   document.exitPointerLock&&document.exitPointerLock();
@@ -1147,19 +1225,69 @@ function applyLoadedState(){
   camYaw=S.yaw!==undefined?S.yaw:Math.PI;
   renderHudDevices(); updateObjective(); updateHudBars();
   glitchMesh.visible=(!!S.powerOn)&&(!S.glitchDefeated);
-  if(glitchMesh.visible){ entity.x=20; entity.z=-12; entity.mode="idle"; glitchMesh.position.set(entity.x,0.9,entity.z); }
+  if(glitchMesh.visible){ entity.x=20; entity.z=-12; entity.mode="idle"; glitchMesh.position.set(entity.x,0,entity.z); }
   if(S.powerOn){ scene.traverse(o=>{ if(o.isPointLight&&o.userData.base) o.intensity=o.userData.base*1.6; }); scene.fog.density=0.018; }
   else { scene.traverse(o=>{ if(o.isPointLight&&o.userData.base) o.intensity=o.userData.base; }); scene.fog.density=0.028; }
   toast("Игра загружена");
 }
 function autosave(){ try{ localStorage.setItem("nosignal_autosave",JSON.stringify({...S,savedAt:new Date().toISOString()})); }catch(e){} }
 function quitToMenu(){
+  audio.duckAmbient(false);
   gameState="menu";
   $("pauseMenu").classList.add("hidden");
   $("mainMenu").classList.remove("hidden");
   $("hud").classList.add("hidden");
   $("menuSaveInfo").textContent=saveInfoText()+(localStorage.getItem("nosignal_completed")?" · ENDING ПРОЙДЕНА":"");
   document.exitPointerLock&&document.exitPointerLock();
+}
+/* ---------- OPENING CUTSCENE: see who you are ---------- */
+function startCutscene(){
+  cut.active=true; cut.t=0;
+  gameState="cutscene";
+  player.visible=true;
+  if(viewmodel) viewmodel.visible=false;
+  $("cutsceneHint").classList.remove("hidden");
+  $("cutText").textContent="";
+  poseState(playerParts,"lie",0);
+  playerParts.group.position.set(S.pos.x,0.24,S.pos.z);
+}
+const CUT_LINES=[
+  [0.2,"03:17"],
+  [1.8,"Ты не помнишь, как сюда попал."],
+  [4.4,"Пол холодный. Кафель. Молл."],
+  [6.6,"На всех витринах — одно и то же время."],
+  [8.9,"Встать."],
+  [11.2,"Семнадцать. Двухслойная футболка, балах на коленях, перчатки без пальцев. Как будто ты всё ещё ждёшь, что двор откроется."],
+];
+function updateCutscene(dt){
+  cut.t+=dt;
+  const tt=cut.t, p=Math.min(1,tt/cut.dur);
+  poseState(playerParts, p<0.28?"lie" : (p<0.55?"sit":"stand"), tt);
+  if(p>=0.55) playerParts.group.rotation.y=Math.PI;
+  const a=0.6+tt*0.16, rad=2.6-p*0.7;
+  camera.position.set(player.position.x+Math.sin(a)*rad, 0.55+p*0.75+Math.sin(tt*0.8)*0.04, player.position.z+Math.cos(a)*rad);
+  camera.lookAt(player.position.x, 0.55+p*0.62, player.position.z);
+  let line="";
+  for(const [t0,txt] of CUT_LINES) if(tt>=t0) line=txt;
+  const el=$("cutText");
+  if(el && el.textContent!==line){ el.textContent=line; if(line) audio.blip(300,0.06,"square",0.05); }
+  Analog.grain=0.22; Analog.static=0.14; Analog.bandAmp=0.05;
+  if(tt>=cut.dur || keys["Space"]||keys["Enter"]||keys["KeyE"]) endCutscene();
+}
+function endCutscene(){
+  cut.active=false;
+  const ch=$("cutsceneHint"); if(ch) ch.classList.add("hidden");
+  poseState(playerParts,"stand",0);
+  playerParts.group.rotation.set(0,Math.PI,0);
+  playerParts.group.position.y=0;
+  player.visible=!firstPerson;
+  if(viewmodel) viewmodel.visible=firstPerson;
+  Analog.grain=0.05; Analog.static=0; Analog.bandAmp=0.02;
+  gameState="playing";
+  $("hud").classList.remove("hidden");
+  const vc=$("vhsChrome"); if(vc) vc.classList.remove("hidden");
+  addCatalog("heroSelf");
+  openingBroadcast();
 }
 function openingBroadcast(){
   playEas({
@@ -1259,14 +1387,11 @@ function updatePlayer(dt){
     const dz=(ix*sin + iz*cos)*speed*dt;
     tryMove(dx,dz);
     player.rotation.y=Math.atan2(dx,dz);
-    walkTime+=dt*(running?1.6:1);
-    // leg swing
-    const sw=Math.sin(walkTime*9)*0.5;
-    playerParts.legL.rotation.x=sw; playerParts.legR.rotation.x=-sw;
-    playerParts.armL.rotation.x=-sw*0.7; playerParts.armR.rotation.x=sw*0.7;
+    walkTime+=dt*(running?9.2:6.2);
+    poseRig(playerParts, performance.now()*0.001, walkTime, { speed: running?1:0.72 });
   } else {
-    playerParts.legL.rotation.x*=0.9; playerParts.legR.rotation.x*=0.9;
-    playerParts.armL.rotation.x*=0.9; playerParts.armR.rotation.x*=0.9;
+    idleAnim+=dt;
+    poseRig(playerParts, performance.now()*0.001, idleAnim*1.5, { speed:0, headYaw:Math.sin(idleAnim*0.5)*0.14 });
   }
   const moving=len>0.01;
   const px=player.position.x, pz=player.position.z;
@@ -1296,8 +1421,12 @@ function updatePlayer(dt){
   }
   // viewmodel sway
   if(viewmodel){
-    viewmodel.position.set(bob*0.5, -Math.abs(bob)*0.7 - (moving?0.0:Math.sin(performance.now()*0.0013)*0.006), 0);
-    viewmodel.rotation.z = roll*1.4;
+    const tp=performance.now()*0.001;
+    viewmodel.position.set(bob*0.55 + Math.cos(tp*1.1)*0.004, -Math.abs(bob)*0.8 - Math.sin(tp*1.6)*0.007, bob*0.4);
+    viewmodel.rotation.z = roll*1.5;
+    viewmodel.rotation.x = -Math.sin(walkTime*4.6)*0.03*(moving?1:0.2) + camPitch*0.06;
+    if(vmParts.armR) vmParts.armR.rotation.x = -camPitch*0.10 + Math.sin(walkTime*4.6)*0.05*(moving?1:0.25);
+    if(vmParts.armL) vmParts.armL.rotation.x = -camPitch*0.06 - Math.sin(walkTime*4.6)*0.04*(moving?1:0.25);
   }
   // ---------- FLASHLIGHT + BATTERY ----------
   if(flashlight){
@@ -1376,7 +1505,8 @@ function updateEntity(dt){
     if(entity.mode==="chase"){
       const a=Math.atan2(player.position.x-entity.x, player.position.z-entity.z);
       entity.x+=Math.sin(a)*entity.speed*dt; entity.z+=Math.cos(a)*entity.speed*dt;
-      glitchMesh.position.set(entity.x, 0.9+Math.sin(performance.now()*0.004)*0.2, entity.z);
+      glitchMesh.position.set(entity.x, 0, entity.z);
+      glitchMesh.rotation.y=Math.atan2(player.position.x-entity.x, player.position.z-entity.z);
       glitchMesh.visible=true;
       if(d<1.5){
         entity.cool-=dt;
@@ -1391,22 +1521,25 @@ function updateEntity(dt){
       if(entity.cool<=0){ entity.cool=rand(2,5); entity.tx=rand(12,26); entity.tz=rand(-16,-4); }
       const a=Math.atan2((entity.tx??entity.x)-entity.x,(entity.tz??entity.z)-entity.z);
       entity.x+=Math.sin(a)*0.9*dt; entity.z+=Math.cos(a)*0.9*dt;
-      glitchMesh.position.set(entity.x,0.9+Math.sin(performance.now()*0.003)*0.18,entity.z);
+      glitchMesh.position.set(entity.x,0,entity.z);
+      glitchMesh.rotation.y=Math.atan2(entity.x-player.position.x,entity.z-player.position.z)+Math.PI;
     }
   } else if(glitchMesh.visible && !S.glitchDefeated){
-    glitchMesh.position.set(entity.x,0.9,entity.z);
+    glitchMesh.position.set(entity.x,0,entity.z);
   }
 }
 function distTo(a,b){ const bx=b.position?b.position.x:b.x, bz=b.position?b.position.z:b.z; return Math.hypot(a.x-bx,a.z-bz); }
 function updateNPCs(t){
   npcs.forEach(n=>{
-    n.parts.group.rotation.y+=Math.sin(t*0.001+n.x)*0.0005;
-    n.parts.group.position.y=Math.sin(t*0.0012+n.z)*0.02;
+    if(!n.rig) return;
+    n.phase+=0.012;
+    const breathe=Math.sin(t*0.0012+n.x)*0.5+0.5;
+    n.rig.group.rotation.y+=Math.sin(t*0.001+n.x)*0.0006;
+    poseRig(n.rig, t*0.001, n.phase, { speed:0.04+breathe*0.05, headYaw:Math.sin(t*0.0007+n.z)*0.5 });
+    n.rig.head.rotation.x=Math.sin(t*0.0009+n.x)*0.12;
+    if(n.id==="mannequin" && Math.random()<0.004) n.rig.group.rotation.y+=rand(-0.6,0.6);
   });
-  if(glitchMesh.visible){
-    glitchMesh.rotation.y+=0.02;
-    glitchMesh.children.forEach((c,i)=>{ c.scale.setScalar(1+Math.sin(t*0.01+i)*0.05); });
-  }
+  if(glitchMesh.visible) animateGlitch(glitchMesh, t*0.001, dread);
   // flickering lights
   flickerLights.forEach((f,i)=>{ f.material.color.setHex(Math.random()>0.15?(i?0xffb347:0x00ff9d):0x331100); });
   // TV static
@@ -1421,6 +1554,7 @@ function loop(){
   requestAnimationFrame(loop);
   const dt=Math.min(clock3.getDelta(),0.05);
   const t=performance.now();
+  if(gameState==="cutscene"){ updateCutscene(dt); }
   if(gameState==="playing"){
     updatePlayer(dt);
     S.playTime+=dt;
@@ -1429,7 +1563,7 @@ function loop(){
     if(Math.floor(S.playTime)%20===0 && Math.floor(S.playTime)!==S._lastAuto){ S._lastAuto=Math.floor(S.playTime); autosave(); }
   }
   if(gameState==="playing"){ updateEntity(dt); }
-  if(gameState==="playing"||gameState==="dialogue"||gameState==="combat"||gameState==="minigame"){
+  if(gameState==="playing"||gameState==="dialogue"||gameState==="combat"||gameState==="minigame"||gameState==="cutscene"){
     updateNPCs(t);
   }
   if(postfx) postfx.render(scene,camera,t*0.001); else renderer.render(scene,camera);
@@ -1475,8 +1609,8 @@ function resetWorld(){
   interactables.forEach(it=>{ it.done=false; it.visible=true; });
   // player
   player.position.set(S.pos.x,0,S.pos.z);
-  playerParts.legL.rotation.x=0; playerParts.legR.rotation.x=0;
-  playerParts.armL.rotation.x=0; playerParts.armR.rotation.x=0;
+  if(playerParts.spine) poseRig(playerParts, 0, 0, { speed:0 });
+  walkTime=0; idleAnim=0;
   camYaw=Math.PI; camPitch=0.35; walkTime=0;
   zoneId="atrium";
   $("zoneLabel").textContent="MALL 2009 · ЗАЛ";

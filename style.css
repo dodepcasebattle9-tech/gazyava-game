@@ -187,3 +187,12 @@ linear-gradient(180deg,#02060f 0%,#03101f 45%,#000 100%)}
 .eas.nosignal #easBody{flex:0;padding:0 24px}
 .eas.nosignal #easBody p{text-align:center;font-size:clamp(13px,2vw,20px);color:#9fb6c9}
 .eas.nosignal .easBottom{background:transparent;border:0}
+
+/* ---- opening cutscene subtitles ---- */
+#cutsceneHint{position:fixed;left:0;right:0;bottom:12vh;z-index:15;pointer-events:none;
+  display:flex;justify-content:center;padding:0 8vw;text-align:center}
+#cutText{font-family:"Courier New",monospace;font-size:clamp(15px,2.4vw,26px);letter-spacing:1.5px;
+  color:#eafcff;text-shadow:0 0 12px rgba(0,229,255,.5),2px 0 0 rgba(255,45,149,.35),-2px 0 0 rgba(0,229,255,.35);
+  background:linear-gradient(180deg,rgba(4,10,18,0),rgba(4,10,18,.75) 22%,rgba(4,10,18,.75) 78%,rgba(4,10,18,0));
+  padding:14px 22px;max-width:74ch;animation:cutfade .8s ease-out}
+@keyframes cutfade{from{opacity:0;letter-spacing:4px}to{opacity:1;letter-spacing:1.5px}}
