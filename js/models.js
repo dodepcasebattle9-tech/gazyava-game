@@ -159,9 +159,13 @@ export function buildHuman(opts = {}) {
   const o = Object.assign({
     skin: 0xe4c3a8, build: 1, height: 1, hairStyle: "shag",
     beanie: false, gloves: true, jacket: false, scarf: false,
-    shirtTex: printShirt(), pantsTex: printJeans(), hairTex: printHair(), shoeTex: printSneaker(),
     sleeveColor: 0xdcd8cd, pantsTint: 0xffffff, shirtTint: 0xffffff,
   }, opts);
+  // fabrics are generated lazily; the game passes shared instances in
+  if (!o.shirtTex) o.shirtTex = printShirt();
+  if (!o.pantsTex) o.pantsTex = printJeans();
+  if (!o.hairTex) o.hairTex = printHair();
+  if (!o.shoeTex) o.shoeTex = printSneaker();
 
   const skinMat = M({ color: o.skin });
   const sleeveMat = M({ color: o.sleeveColor });
